@@ -1,454 +1,113 @@
 package jqfmt
 
 import (
-	"fmt"
-	"io/ioutil"
-	"reflect"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
 
-func TestFmt(t *testing.T) {
-	fmt.Print("")
+// checkFormat formats inFile with cfg and compares the result against outFile.
+func checkFormat(t *testing.T, cfg Config, inFile, outFile string) {
+	t.Helper()
+	in, err := os.ReadFile(inFile)
+	if err != nil {
+		t.Fatalf("read input: %v", err)
+	}
+	want, err := os.ReadFile(outFile)
+	if err != nil {
+		t.Fatalf("read want: %v", err)
+	}
+	got, err := Format(string(in), cfg)
+	if err != nil {
+		t.Fatalf("format: %v", err)
+	}
+	if string(want) != got {
+		t.Errorf("%s:\n want: %q\n got:  %q", inFile, want, got)
+	}
 }
 
-// func TestComma(t *testing.T) {
-// 	cases := []struct {
-// 		inFile  string
-// 		outFile string
-// 	}{
-// 		{"testdata/comma-in.jq", "testdata/comma-out.jq"},
-// 	}
-//
-// 	// cfg = JqFmtCfg{
-// 	// 	Arr: true,
-// 	// }
-// 	cfg = JqFmtCfg{
-// 		Ops: []string{"comma"},
-// 	}
-//
-// 	for _, c := range cases {
-// 		inBytes, err := ioutil.ReadFile(c.inFile)
-// 		if err != nil {
-// 			t.Fatalf("failed to open input file: %s", err)
-// 		}
-// 		in := string(inBytes)
-//
-// 		wantBytes, err := ioutil.ReadFile(c.outFile)
-// 		if err != nil {
-// 			t.Fatalf("failed to open want file: %s", err)
-// 		}
-// 		want := string(wantBytes)
-//
-// 		out, err := DoThing(in, cfg)
-// 		if err != nil {
-// 			t.Fatalf("could not do thing: %s", err)
-// 		}
-//
-// 		if !reflect.DeepEqual(want, out) {
-// 			t.Logf("want: %s", want)
-// 			t.Logf("have: %s", out)
-// 			t.Errorf("%s does not match %s", c.inFile, c.outFile)
-// 		}
-// 	}
-// }
+// operatorNames discovers the operators under test from the fixture files, so a
+// new testdata/operator-<name>-{in,out}.jq pair is picked up without editing
+// this file.
+func operatorNames(t *testing.T) []string {
+	t.Helper()
+	ins, err := filepath.Glob("testdata/operator-*-in.jq")
+	if err != nil {
+		t.Fatalf("glob operators: %v", err)
+	}
+	var ops []string
+	for _, in := range ins {
+		name := strings.TrimSuffix(filepath.Base(in), "-in.jq")
+		ops = append(ops, strings.TrimPrefix(name, "operator-"))
+	}
+	return ops
+}
+
+// functionNames discovers the function fixtures the same way operatorNames does,
+// so a new testdata/function-<name>-{in,out}.jq pair is picked up automatically.
+func functionNames(t *testing.T) []string {
+	t.Helper()
+	ins, err := filepath.Glob("testdata/function-*-in.jq")
+	if err != nil {
+		t.Fatalf("glob functions: %v", err)
+	}
+	var fns []string
+	for _, in := range ins {
+		name := strings.TrimSuffix(filepath.Base(in), "-in.jq")
+		fns = append(fns, strings.TrimPrefix(name, "function-"))
+	}
+	return fns
+}
 
 func TestArray(t *testing.T) {
-	cases := []struct {
-		inFile  string
-		outFile string
-	}{
-		{"testdata/array-in.jq", "testdata/array-out.jq"},
-	}
-
-	cfg = JqFmtCfg{
-		Arr: true,
-	}
-
-	for _, c := range cases {
-		inBytes, err := ioutil.ReadFile(c.inFile)
-		if err != nil {
-			t.Fatalf("failed to open input file: %s", err)
-		}
-		in := string(inBytes)
-
-		wantBytes, err := ioutil.ReadFile(c.outFile)
-		if err != nil {
-			t.Fatalf("failed to open want file: %s", err)
-		}
-		want := string(wantBytes)
-
-		out, err := DoThing(in, cfg)
-		if err != nil {
-			t.Fatalf("could not do thing: %s", err)
-		}
-
-		if !reflect.DeepEqual(want, out) {
-			t.Logf("want: %s", want)
-			t.Logf("have: %s", out)
-			t.Errorf("%s does not match %s", c.inFile, c.outFile)
-		}
-	}
+	checkFormat(t, Config{Arr: true}, "testdata/array-in.jq", "testdata/array-out.jq")
 }
 
 func TestObject(t *testing.T) {
-	cases := []struct {
-		inFile  string
-		outFile string
-	}{
-		{"testdata/object-in.jq", "testdata/object-out.jq"},
-	}
-
-	cfg = JqFmtCfg{
-		Obj: true,
-	}
-
-	for _, c := range cases {
-		inBytes, err := ioutil.ReadFile(c.inFile)
-		if err != nil {
-			t.Fatalf("failed to open input file: %s", err)
-		}
-		in := string(inBytes)
-
-		wantBytes, err := ioutil.ReadFile(c.outFile)
-		if err != nil {
-			t.Fatalf("failed to open want file: %s", err)
-		}
-		want := string(wantBytes)
-
-		out, err := DoThing(in, cfg)
-		if err != nil {
-			t.Fatalf("could not do thing: %s", err)
-		}
-
-		if !reflect.DeepEqual(want, out) {
-			t.Logf("want: %s", want)
-			t.Logf("have: %s", out)
-			t.Errorf("%s does not match %s", c.inFile, c.outFile)
-		}
-	}
+	checkFormat(t, Config{Obj: true}, "testdata/object-in.jq", "testdata/object-out.jq")
 }
 
-func TestOperator(t *testing.T) {
-	cases := []struct {
-		inFile  string
-		outFile string
-	}{
-		{"testdata/operator-pipe-in.jq", "testdata/operator-pipe-out.jq"},
-		{"testdata/operator-comma-in.jq", "testdata/operator-comma-out.jq"},
-		{"testdata/operator-add-in.jq", "testdata/operator-add-out.jq"},
-		{"testdata/operator-sub-in.jq", "testdata/operator-sub-out.jq"},
-		{"testdata/operator-mul-in.jq", "testdata/operator-mul-out.jq"},
-		{"testdata/operator-div-in.jq", "testdata/operator-div-out.jq"},
-		{"testdata/operator-mod-in.jq", "testdata/operator-mod-out.jq"},
-		{"testdata/operator-eq-in.jq", "testdata/operator-eq-out.jq"},
-		{"testdata/operator-ne-in.jq", "testdata/operator-ne-out.jq"},
-		{"testdata/operator-gt-in.jq", "testdata/operator-gt-out.jq"},
-		{"testdata/operator-lt-in.jq", "testdata/operator-lt-out.jq"},
-		{"testdata/operator-ge-in.jq", "testdata/operator-ge-out.jq"},
-		{"testdata/operator-le-in.jq", "testdata/operator-le-out.jq"},
-		{"testdata/operator-and-in.jq", "testdata/operator-and-out.jq"},
-		{"testdata/operator-or-in.jq", "testdata/operator-or-out.jq"},
-		{"testdata/operator-alt-in.jq", "testdata/operator-alt-out.jq"},
-		{"testdata/operator-assign-in.jq", "testdata/operator-assign-out.jq"},
-		{"testdata/operator-modify-in.jq", "testdata/operator-modify-out.jq"},
-		{"testdata/operator-updateAdd-in.jq", "testdata/operator-updateAdd-out.jq"},
-		{"testdata/operator-updateSub-in.jq", "testdata/operator-updateSub-out.jq"},
-		{"testdata/operator-updateMul-in.jq", "testdata/operator-updateMul-out.jq"},
-		{"testdata/operator-updateDiv-in.jq", "testdata/operator-updateDiv-out.jq"},
-		{"testdata/operator-updateMod-in.jq", "testdata/operator-updateMod-out.jq"},
-		{"testdata/operator-updateAlt-in.jq", "testdata/operator-updateAlt-out.jq"},
-	}
-
-	for _, c := range cases {
-
-		op := strings.Split(c.inFile, "-")[1]
-
-		cfg = JqFmtCfg{
-			Ops: []string{op},
-		}
-
-		inBytes, err := ioutil.ReadFile(c.inFile)
-		if err != nil {
-			t.Fatalf("failed to open input file: %s", err)
-		}
-		in := string(inBytes)
-
-		wantBytes, err := ioutil.ReadFile(c.outFile)
-		if err != nil {
-			t.Fatalf("failed to open want file: %s", err)
-		}
-		want := string(wantBytes)
-
-		out, err := DoThing(in, cfg)
-		if err != nil {
-			t.Fatalf("could not do thing: %s", err)
-		}
-
-		if !reflect.DeepEqual(want, out) {
-			t.Logf("want: %s", want)
-			t.Logf("have: %s", out)
-			t.Errorf("%s does not match %s", c.inFile, c.outFile)
-		}
-	}
-}
-
-// func TestFunction(t *testing.T) {
-// 	cases := []struct {
-// 		inFile  string
-// 		outFile string
-// 	}{
-// 		{"testdata/function-map-in.jq", "testdata/function-map-out.jq"},
-// 	}
-//
-// 	for _, c := range cases {
-//
-// 		fn := strings.Split(c.inFile, "-")[1]
-//
-// 		cfg = JqFmtCfg{
-// 			Funcs: []string{fn},
-// 		}
-//
-// 		inBytes, err := ioutil.ReadFile(c.inFile)
-// 		if err != nil {
-// 			t.Fatalf("failed to open input file: %s", err)
-// 		}
-// 		in := string(inBytes)
-//
-// 		wantBytes, err := ioutil.ReadFile(c.outFile)
-// 		if err != nil {
-// 			t.Fatalf("failed to open want file: %s", err)
-// 		}
-// 		want := string(wantBytes)
-//
-// 		out, err := DoThing(in, cfg)
-// 		if err != nil {
-// 			t.Fatalf("could not do thing: %s", err)
-// 		}
-//
-// 		if !reflect.DeepEqual(want, out) {
-// 			t.Logf("want: %s", want)
-// 			t.Logf("have: %s", out)
-// 			t.Errorf("%s does not match %s", c.inFile, c.outFile)
-// 		}
-// 	}
-// }
-
-func TestMulti(t *testing.T) {
-	cases := []struct {
-		inFile  string
-		outFile string
-	}{
-		{"testdata/multi-1-in.jq", "testdata/multi-1-out.jq"},
-	}
-
-	for _, c := range cases {
-
-		// n := strings.Split(c.inFile, "-")[1]
-
-		cfg = JqFmtCfg{
-			Ops: []string{"pipe"},
-			Arr: true,
-		}
-
-		inBytes, err := ioutil.ReadFile(c.inFile)
-		if err != nil {
-			t.Fatalf("failed to open input file: %s", err)
-		}
-		in := string(inBytes)
-
-		wantBytes, err := ioutil.ReadFile(c.outFile)
-		if err != nil {
-			t.Fatalf("failed to open want file: %s", err)
-		}
-		want := string(wantBytes)
-
-		out, err := DoThing(in, cfg)
-		if err != nil {
-			t.Fatalf("could not do thing: %s", err)
-		}
-		// fmt.Printf("want: %x\n", []byte(want))
-		// fmt.Printf("out:  %x\n", []byte(out))
-
-		if !reflect.DeepEqual(want, out) {
-			t.Logf("want: %d %s", len(want), want)
-			t.Logf("have: %d %s", len(out), out)
-			t.Errorf("%s does not match %s", c.inFile, c.outFile)
-		}
-	}
-}
-
-func TestTrailingWhitespace(t *testing.T) {
-	cfg = JqFmtCfg{
-		Arr: true,
-		Obj: true,
-		Ops: []string{
-			"pipe",
-			"comma",
-			"add",
-			"sub",
-			"mul",
-			"div",
-			"mod",
-			"eq",
-			"ne",
-			"gt",
-			"lt",
-			"ge",
-			"le",
-			"and",
-			"or",
-			"alt",
-			"assign",
-			"modify",
-			"updateAdd",
-			"updateSub",
-			"updateMul",
-			"updateDiv",
-			"updateMod",
-			"updateAlt",
-		},
-	}
-
-	inBytes, err := ioutil.ReadFile("testdata/trailing-space-in.jq")
-	if err != nil {
-		t.Fatalf("failed to open input file: %s", err)
-	}
-	in := string(inBytes)
-
-	wantBytes, err := ioutil.ReadFile("testdata/trailing-space-out.jq")
-	if err != nil {
-		t.Fatalf("failed to open want file: %s", err)
-	}
-	want := string(wantBytes)
-
-	out, err := DoThing(in, cfg)
-	if err != nil {
-		t.Fatalf("could not do thing: %s", err)
-	}
-
-	if !reflect.DeepEqual(want, out) {
-		t.Logf("want: %s", want)
-		t.Logf("have: %s", out)
-		t.Errorf("testdata/trailing-space-in.jq does not match testdata/trailing-space-out.jq")
-	}
+func TestIf(t *testing.T) {
+	checkFormat(t, Config{If: true}, "testdata/if-in.jq", "testdata/if-out.jq")
 }
 
 func TestFuncDef(t *testing.T) {
-	cases := []struct {
-		inFile  string
-		outFile string
-	}{
-		{"testdata/funcdef-in.jq", "testdata/funcdef-out.jq"},
-	}
+	checkFormat(t, Config{}, "testdata/funcdef-in.jq", "testdata/funcdef-out.jq")
+}
 
-	cfg = JqFmtCfg{}
-
-	for _, c := range cases {
-		inBytes, err := ioutil.ReadFile(c.inFile)
-		if err != nil {
-			t.Fatalf("failed to open input file: %s", err)
-		}
-		in := string(inBytes)
-
-		wantBytes, err := ioutil.ReadFile(c.outFile)
-		if err != nil {
-			t.Fatalf("failed to open want file: %s", err)
-		}
-		want := string(wantBytes)
-
-		out, err := DoThing(in, cfg)
-		if err != nil {
-			t.Fatalf("could not do thing: %s", err)
-		}
-
-		if !reflect.DeepEqual(want, out) {
-			t.Logf("want: %s", want)
-			t.Logf("have: %s", out)
-			t.Errorf("%s does not match %s", c.inFile, c.outFile)
-		}
+// TestOperator breaks on one operator at a time, over every operator fixture.
+func TestOperator(t *testing.T) {
+	for _, op := range operatorNames(t) {
+		t.Run(op, func(t *testing.T) {
+			checkFormat(t, Config{Ops: []string{op}},
+				"testdata/operator-"+op+"-in.jq",
+				"testdata/operator-"+op+"-out.jq")
+		})
 	}
 }
 
-/*
+// TestFunction breaks the line before a named function call, over every
+// function fixture.
 func TestFunction(t *testing.T) {
-	cases := []struct {
-		inFile  string
-		outFile string
-	}{
-		{"testdata/function-map-in.jq", "testdata/function-map-out.jq"},
-	}
-
-	for _, c := range cases {
-
-		fn := strings.Split(c.inFile, "-")[1]
-
-		cfg = JqFmtCfg{
-			Funcs: []string{fn},
-		}
-
-		inBytes, err := ioutil.ReadFile(c.inFile)
-		if err != nil {
-			t.Fatalf("failed to open input file: %s", err)
-		}
-		in := string(inBytes)
-
-		wantBytes, err := ioutil.ReadFile(c.outFile)
-		if err != nil {
-			t.Fatalf("failed to open want file: %s", err)
-		}
-		want := string(wantBytes)
-
-		out, err := DoThing(in, cfg)
-		if err != nil {
-			t.Fatalf("could not do thing: %s", err)
-		}
-
-		if !reflect.DeepEqual(want, out) {
-			t.Logf("want: %s", want)
-			t.Logf("have: %s", out)
-			t.Errorf("%s does not match %s", c.inFile, c.outFile)
-		}
+	for _, fn := range functionNames(t) {
+		t.Run(fn, func(t *testing.T) {
+			checkFormat(t, Config{Funcs: []string{fn}},
+				"testdata/function-"+fn+"-in.jq",
+				"testdata/function-"+fn+"-out.jq")
+		})
 	}
 }
-*/
 
-// TestIf covers breaking a conditional: each of elif/else/end starts its own
-// line, aligned with the "if".
-func TestIf(t *testing.T) {
-	cases := []struct {
-		inFile  string
-		outFile string
-	}{
-		{"testdata/if-in.jq", "testdata/if-out.jq"},
-	}
+// TestMulti combines pipe breaking with array breaking.
+func TestMulti(t *testing.T) {
+	checkFormat(t, Config{Ops: []string{"pipe"}, Arr: true},
+		"testdata/multi-1-in.jq", "testdata/multi-1-out.jq")
+}
 
-	cfg = JqFmtCfg{
-		If: true,
-	}
-
-	for _, c := range cases {
-		inBytes, err := ioutil.ReadFile(c.inFile)
-		if err != nil {
-			t.Fatalf("failed to open input file: %s", err)
-		}
-		in := string(inBytes)
-
-		wantBytes, err := ioutil.ReadFile(c.outFile)
-		if err != nil {
-			t.Fatalf("failed to open want file: %s", err)
-		}
-		want := string(wantBytes)
-
-		out, err := DoThing(in, cfg)
-		if err != nil {
-			t.Fatalf("could not do thing: %s", err)
-		}
-
-		if !reflect.DeepEqual(want, out) {
-			t.Logf("want: %s", want)
-			t.Logf("have: %s", out)
-			t.Errorf("%s does not match %s", c.inFile, c.outFile)
-		}
-	}
+// TestTrailingWhitespace turns everything on at once and checks no line is left
+// with trailing spaces.
+func TestTrailingWhitespace(t *testing.T) {
+	checkFormat(t, Config{Arr: true, Obj: true, Ops: operatorNames(t)},
+		"testdata/trailing-space-in.jq", "testdata/trailing-space-out.jq")
 }
