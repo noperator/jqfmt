@@ -22,6 +22,7 @@ func main() {
 	opsStr := flag.String("op", "", "operators")
 	obj := flag.Bool("ob", false, "objects")
 	arr := flag.Bool("ar", false, "arrays")
+	ifBrk := flag.Bool("if", false, "break if/elif/else/end")
 	oneLn := flag.Bool("o", false, "one line")
 	file := flag.String("f", "", "file")
 	verbose := flag.Bool("v", false, "verbose")
@@ -55,6 +56,7 @@ func main() {
 		Arr: *arr,
 		// Funcs: funcs,
 		Obj:   *obj,
+		If:    *ifBrk,
 		OneLn: *oneLn,
 		Ops:   ops,
 		// Hang:  !(*noHang),

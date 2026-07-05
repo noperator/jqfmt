@@ -17,6 +17,7 @@ type JqFmtCfg struct {
 	Ops []string
 	Obj bool
 	Arr bool
+	If  bool
 
 	Hang  bool
 	OneLn bool

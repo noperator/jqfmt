@@ -1,3 +1,4 @@
 this |
-    that |
-    other
+    that as $x |
+    other as $y |
+    more

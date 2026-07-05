@@ -412,3 +412,43 @@ func TestFunction(t *testing.T) {
 	}
 }
 */
+
+// TestIf covers breaking a conditional: each of elif/else/end starts its own
+// line, aligned with the "if".
+func TestIf(t *testing.T) {
+	cases := []struct {
+		inFile  string
+		outFile string
+	}{
+		{"testdata/if-in.jq", "testdata/if-out.jq"},
+	}
+
+	cfg = JqFmtCfg{
+		If: true,
+	}
+
+	for _, c := range cases {
+		inBytes, err := ioutil.ReadFile(c.inFile)
+		if err != nil {
+			t.Fatalf("failed to open input file: %s", err)
+		}
+		in := string(inBytes)
+
+		wantBytes, err := ioutil.ReadFile(c.outFile)
+		if err != nil {
+			t.Fatalf("failed to open want file: %s", err)
+		}
+		want := string(wantBytes)
+
+		out, err := DoThing(in, cfg)
+		if err != nil {
+			t.Fatalf("could not do thing: %s", err)
+		}
+
+		if !reflect.DeepEqual(want, out) {
+			t.Logf("want: %s", want)
+			t.Logf("have: %s", out)
+			t.Errorf("%s does not match %s", c.inFile, c.outFile)
+		}
+	}
+}

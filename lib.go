@@ -11,6 +11,7 @@ import (
 	"math"
 	"math/big"
 	// "regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1096,7 +1097,15 @@ func (e *Bind) writeTo(s *strings.Builder) {
 			s.WriteByte(' ')
 		}
 	}
-	s.WriteString("| ")
+	// A binding's pipe wraps like any other pipe when pipe breaking is on: just
+	// break the line. The body inherits its indent from the enclosing context,
+	// the same way a comma-broken array element does.
+	if slices.Contains(cfg.Ops, "pipe") {
+		s.WriteString("|")
+		brk(s)
+	} else {
+		s.WriteString("| ")
+	}
 	e.Body.writeTo(s)
 }
 
@@ -1119,19 +1128,40 @@ func (e *If) String() string {
 }
 
 func (e *If) writeTo(s *strings.Builder) {
+	// When breaking, elif/else/end each start their own line at the if's own
+	// indent — a closer lines up with its opener, like fi/end/done elsewhere.
+	// prtIdt writes that indent the same way it does for every other line.
+	ifBrk := func() {
+		brk(s)
+		prtIdt(s)
+	}
 	s.WriteString("if ")
 	e.Cond.writeTo(s)
 	s.WriteString(" then ")
 	e.Then.writeTo(s)
-	for _, e := range e.Elif {
-		s.WriteByte(' ')
-		e.writeTo(s)
+	for _, elif := range e.Elif {
+		if cfg.If {
+			ifBrk()
+		} else {
+			s.WriteByte(' ')
+		}
+		elif.writeTo(s)
 	}
 	if e.Else != nil {
-		s.WriteString(" else ")
+		if cfg.If {
+			ifBrk()
+			s.WriteString("else ")
+		} else {
+			s.WriteString(" else ")
+		}
 		e.Else.writeTo(s)
 	}
-	s.WriteString(" end")
+	if cfg.If {
+		ifBrk()
+		s.WriteString("end")
+	} else {
+		s.WriteString(" end")
+	}
 }
 
 func (e *If) minify() {
