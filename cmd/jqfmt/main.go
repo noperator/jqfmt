@@ -1,3 +1,5 @@
+// Command jqfmt formats a jq program. It reads from a file (-f) or stdin and
+// writes the formatted result to stdout.
 package main
 
 import (
@@ -8,70 +10,56 @@ import (
 	"strings"
 
 	"github.com/noperator/jqfmt"
-	log "github.com/sirupsen/logrus"
 )
 
-func assertErrorToNilf(message string, err error) {
-	if err != nil {
-		log.Fatalf(message, err)
-	}
-}
-
 func main() {
-	// funcsStr := flag.String("fn", "", "functions")
-	opsStr := flag.String("op", "", "operators")
-	obj := flag.Bool("ob", false, "objects")
-	arr := flag.Bool("ar", false, "arrays")
-	ifBrk := flag.Bool("if", false, "break if/elif/else/end")
-	oneLn := flag.Bool("o", false, "one line")
-	file := flag.String("f", "", "file")
-	verbose := flag.Bool("v", false, "verbose")
-	// noHang := flag.Bool("nh", false, "no hanging indent")
+	ops := flag.String("op", "", "comma-separated operators to break on (pipe,comma,add,...)")
+	funcs := flag.String("fn", "", "comma-separated function names to break the line before")
+	obj := flag.Bool("ob", false, "break object literals, one key per line")
+	arr := flag.Bool("ar", false, "break array literals, one element per line")
+	ifBrk := flag.Bool("if", false, "break if/elif/else/end onto their own lines")
+	oneLn := flag.Bool("o", false, "collapse to a single canonical line")
+	file := flag.String("f", "", "read jq from this file instead of stdin")
 	flag.Parse()
-	var from_stdin bool = false
 
-	if *verbose {
-		log.SetLevel(log.DebugLevel)
-	}
-
-	if *file == "" {
-		from_stdin = true
-	}
-
-	// var funcs []string
-	// if *funcsStr == "" {
-	// 	funcs = []string{}
-	// } else {
-	// 	funcs = strings.Split(*funcsStr, ",")
-	// }
-
-	var ops []string
-	if *opsStr == "" {
-		ops = []string{}
-	} else {
-		ops = strings.Split(*opsStr, ",")
-	}
-
-	cliCfg, err := jqfmt.ValidateConfig(jqfmt.JqFmtCfg{
-		Arr: *arr,
-		// Funcs: funcs,
+	cfg, err := jqfmt.ValidateConfig(jqfmt.Config{
+		Ops:   splitList(*ops),
+		Funcs: splitList(*funcs),
 		Obj:   *obj,
+		Arr:   *arr,
 		If:    *ifBrk,
 		OneLn: *oneLn,
-		Ops:   ops,
-		// Hang:  !(*noHang),
 	})
-	assertErrorToNilf("invalid config: %v", err)
+	fail("invalid config", err)
 
-	var jqBytes []byte
-	if from_stdin {
-		jqBytes, err = io.ReadAll(os.Stdin)
-	} else {
-		jqBytes, err = os.ReadFile(*file)
+	src, err := read(*file)
+	fail("could not read input", err)
+
+	out, err := jqfmt.Format(src, cfg)
+	fail("could not format jq", err)
+
+	fmt.Print(out)
+}
+
+func splitList(s string) []string {
+	if s == "" {
+		return nil
 	}
-	assertErrorToNilf("could not read file: %v", err)
-	jqStr := string(jqBytes)
-	jqStrFmt, err := jqfmt.DoThing(jqStr, cliCfg)
-	assertErrorToNilf("could not format jq: %v", err)
-	fmt.Print(jqStrFmt)
+	return strings.Split(s, ",")
+}
+
+func read(file string) (string, error) {
+	if file == "" {
+		b, err := io.ReadAll(os.Stdin)
+		return string(b), err
+	}
+	b, err := os.ReadFile(file)
+	return string(b), err
+}
+
+func fail(msg string, err error) {
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: %v\n", msg, err)
+		os.Exit(1)
+	}
 }
