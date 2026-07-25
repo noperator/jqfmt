@@ -84,31 +84,54 @@ func Format(jqStr string, c Config) (string, error) {
 	if c.OneLn {
 		return canonical, nil
 	}
-	return breakLines(canonical, c), nil
+	formatted := breakLines(canonical, c)
+	// breakLines only inserts whitespace, so the result must parse back to the
+	// same canonical form. If it doesn't, we dropped or garbled a token — fail
+	// loudly instead of emitting jq that means something else.
+	check, err := gojq.Parse(formatted)
+	if err != nil {
+		return "", fmt.Errorf("formatting produced invalid jq: %w", err)
+	}
+	if check.String() != canonical {
+		return "", fmt.Errorf("formatting changed the query: %q became %q", canonical, check.String())
+	}
+	return formatted, nil
 }
 
-// frame tracks one open group — a bracket, brace, paren, or the implicit root.
-// broken means the group's contents are split across lines, which is what an
-// indent level is: the current indent is just how many open frames are broken.
-// A group breaks either because it's a broken array/object literal or because
-// we broke an operator inside it. container marks the literal kind, whose closer
-// drops onto its own line; an operator break leaves the closer attached.
-type frame struct {
+// A group is one open bracket, brace, paren, or the implicit root. broken means
+// its contents are split across lines, which is what an indent level is: the
+// current indent is just how many open groups are broken. A group breaks either
+// because it's a broken array/object literal or because we broke an operator
+// inside it. container marks the literal kind, whose closer drops onto its own
+// line; an operator break leaves the closer attached.
+type group struct {
 	broken    bool
 	container bool
+	object    bool // a {...} literal, whose bare idents can be keys, not keywords
+	key       bool // inside an object, currently at a key slot (before its ':')
 }
 
-// depth is the current indent, in 4-space units: the number of open frames that
-// have been broken. No line history, no per-frame origin — indent is a pure
+// depth is the current indent, in 4-space units: the number of open groups that
+// have been broken. No line history, no per-group origin — indent is a pure
 // function of which enclosing groups are currently split across lines.
-func depth(frames []frame) int {
+func depth(stack []group) int {
 	n := 0
-	for _, f := range frames {
-		if f.broken {
+	for _, g := range stack {
+		if g.broken {
 			n++
 		}
 	}
 	return n
+}
+
+// atObjectKey reports whether the next ident sits in an object's key slot, where
+// jq lets keywords (else, end, and, or, ...) stand as plain keys. The break
+// rules below consult this so they treat those words as keywords only when they
+// actually are — the state machine already knows we're at a key, so there's no
+// need to peek at the token after it.
+func atObjectKey(stack []group) bool {
+	g := top(stack)
+	return g.object && g.key
 }
 
 // breakLines walks the token stream and rebuilds the source with breaks
@@ -125,10 +148,10 @@ func breakLines(src string, c Config) string {
 	}
 
 	var out strings.Builder
-	frames := []frame{{}} // root frame, so top-level operators have a group to break
-	interp := 0           // string-interpolation depth; we never break inside one
-	breakNext := -1       // if >= 0, the next token starts a new line at this indent
-	prev := tokenEOF      // previous token kind, for classifying '['
+	stack := []group{{}} // root group, so top-level operators have a group to break
+	interp := 0          // string-interpolation depth; we never break inside one
+	breakNext := -1      // if >= 0, the next token starts a new line at this indent
+	prev := tokenEOF     // previous token kind, for classifying '['
 
 	for i, t := range tokens {
 		// Where does this token go — same line, or a fresh one?
@@ -138,23 +161,26 @@ func breakLines(src string, c Config) string {
 		// A broken literal drops its closer onto its own line at the parent
 		// indent (the "]" or "}" lines up under the opener). An operator-broken
 		// group is not a container, so its ")" stays attached to the last operand.
-		if isClose(t.kind) && top(frames).container {
-			line = depth(frames) - 1
+		if isClose(t.kind) && top(stack).container {
+			line = depth(stack) - 1
 		}
 
 		// if/elif/else/end: with If on, each of elif/else/end starts its own
-		// line aligned with the if. len(frames)==1 is the top level (root only);
-		// guard on prev != dot so a field named ".end" isn't mistaken for it.
-		if c.If && interp == 0 && len(frames) == 1 && prev != tokenDot &&
+		// line at the current indent, so it lines up with the branch bodies —
+		// whether the if is at the top level or nested inside a call like
+		// select(...). prev != dot skips a field named ".end"; !atObjectKey
+		// skips a keyword-named key like {end: ...}.
+		if c.If && interp == 0 && prev != tokenDot && !atObjectKey(stack) &&
 			t.kind == tokenIdent && isIfCloser(t.text) {
-			line = depth(frames)
+			line = depth(stack)
 		}
 
 		// Break the line before a call to a named function (Config.Funcs). The
-		// prev guards skip the program's first token and field access like .map.
-		if interp == 0 && prev != tokenEOF && prev != tokenDot &&
+		// prev guards skip the program's first token and field access like .map;
+		// !atObjectKey skips a key like {map: ...}.
+		if interp == 0 && prev != tokenEOF && prev != tokenDot && !atObjectKey(stack) &&
 			t.kind == tokenIdent && slices.Contains(c.Funcs, t.text) {
-			line = depth(frames)
+			line = depth(stack)
 		}
 
 		// Word operators (and/or) break *before* the operator, so it leads its
@@ -163,13 +189,13 @@ func breakLines(src string, c Config) string {
 		//         and .b
 		// The first break marks the enclosing group broken (bumping the indent);
 		// siblings share it, so the chain stays flat. prev != dot guards a field
-		// literally named ".and". Symbol operators (pipe, comma, ...) trail
-		// instead, and are handled after they're emitted.
-		if interp == 0 && prev != tokenDot &&
+		// named ".and"; !atObjectKey guards a key like {and: ...}. Symbol
+		// operators (pipe, comma, ...) trail instead, handled after they emit.
+		if interp == 0 && prev != tokenDot && !atObjectKey(stack) &&
 			t.kind == tokenIdent && slices.Contains(wordOperators, t.text) &&
 			slices.Contains(c.Ops, t.text) {
-			frames[len(frames)-1].broken = true
-			line = depth(frames)
+			stack[len(stack)-1].broken = true
+			line = depth(stack)
 		}
 
 		if line >= 0 {
@@ -185,13 +211,13 @@ func breakLines(src string, c Config) string {
 		// allows it. So the interpolation's tokens replay verbatim.
 		if t.kind == tokenInterpolationStart {
 			interp++
-			frames = append(frames, frame{})
+			stack = append(stack, group{})
 			prev = t.kind
 			continue
 		}
 		if t.kind == tokenInterpolationEnd {
 			interp--
-			frames = pop(frames)
+			stack = pop(stack)
 			prev = t.kind
 			continue
 		}
@@ -203,23 +229,32 @@ func breakLines(src string, c Config) string {
 		// Update nesting and schedule whatever break should follow this token.
 		switch t.kind {
 		case tokenLParen:
-			frames = append(frames, frame{})
+			stack = append(stack, group{})
 		case tokenLBracket:
 			broken := c.Arr && !isIndexBracket(prev) && !emptyPair(tokens, i, tokenRBracket)
-			frames = append(frames, frame{broken: broken, container: broken})
+			stack = append(stack, group{broken: broken, container: broken})
 			if broken {
-				breakNext = depth(frames)
+				breakNext = depth(stack)
 			}
 		case tokenLBrace:
 			broken := c.Obj && !emptyPair(tokens, i, tokenRBrace)
-			frames = append(frames, frame{broken: broken, container: broken})
+			stack = append(stack, group{broken: broken, container: broken, object: true, key: true})
 			if broken {
-				breakNext = depth(frames)
+				breakNext = depth(stack)
+			}
+		case tokenColon:
+			// past the ':' we're in the value slot; keywords there are keywords
+			if top(stack).object {
+				stack[len(stack)-1].key = false
 			}
 		case tokenRParen, tokenRBracket, tokenRBrace:
-			frames = pop(frames)
+			stack = pop(stack)
 		case tokenOp:
-			breakNext = opBreak(t.text, frames, c)
+			breakNext = opBreak(t.text, stack, c)
+			// a ',' between an object's pairs returns us to a key slot
+			if t.text == "," && top(stack).object {
+				stack[len(stack)-1].key = true
+			}
 		}
 
 		prev = t.kind
@@ -231,18 +266,18 @@ func breakLines(src string, c Config) string {
 // next token on the same line. Comma is special: inside a broken array/object
 // it's an element separator (always breaks); otherwise it's the comma operator
 // and breaks only when "comma" is configured.
-func opBreak(op string, frames []frame, c Config) int {
+func opBreak(op string, stack []group, c Config) int {
 	if op == "," {
-		if top(frames).container {
-			return depth(frames)
+		if top(stack).container {
+			return depth(stack)
 		}
 		if slices.Contains(c.Ops, "comma") {
-			return breakOp(frames)
+			return breakOp(stack)
 		}
 		return -1
 	}
 	if name := opName(op); name != "" && slices.Contains(c.Ops, name) {
-		return breakOp(frames)
+		return breakOp(stack)
 	}
 	return -1
 }
@@ -252,9 +287,9 @@ func opBreak(op string, frames []frame, c Config) int {
 // every sibling operator at that level then sees the group already broken and
 // shares the same indent — which is why a pipe chain stays flat instead of
 // stair-stepping.
-func breakOp(frames []frame) int {
-	frames[len(frames)-1].broken = true
-	return depth(frames)
+func breakOp(stack []group) int {
+	stack[len(stack)-1].broken = true
+	return depth(stack)
 }
 
 // isIndexBracket reports whether a '[' following prev is an index/iterator
@@ -281,18 +316,18 @@ func emptyPair(tokens []token, i int, closer tokenKind) bool {
 	return i+1 < len(tokens) && tokens[i+1].kind == closer
 }
 
-func top(frames []frame) frame {
-	if len(frames) == 0 {
-		return frame{}
+func top(stack []group) group {
+	if len(stack) == 0 {
+		return group{}
 	}
-	return frames[len(frames)-1]
+	return stack[len(stack)-1]
 }
 
-func pop(frames []frame) []frame {
-	if len(frames) == 0 {
-		return frames
+func pop(stack []group) []group {
+	if len(stack) == 0 {
+		return stack
 	}
-	return frames[:len(frames)-1]
+	return stack[:len(stack)-1]
 }
 
 // ValidateConfig normalizes and checks the operator names, same contract as the

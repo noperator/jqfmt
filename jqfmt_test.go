@@ -72,6 +72,21 @@ func TestIf(t *testing.T) {
 	checkFormat(t, Config{If: true}, "testdata/if-in.jq", "testdata/if-out.jq")
 }
 
+// TestIfNested breaks an if that sits inside a call — elif/else/end must break
+// at the branch indent instead of collapsing onto one line.
+func TestIfNested(t *testing.T) {
+	checkFormat(t, Config{If: true, Ops: []string{"pipe"}},
+		"testdata/if-nested-in.jq", "testdata/if-nested-out.jq")
+}
+
+// TestObjectKeywordKeys guards the key/value tracking: jq lets keywords stand as
+// object keys, and a bare {end:...} / {and:...} key must not be mistaken for the
+// if-closer or the operator and get a spurious break.
+func TestObjectKeywordKeys(t *testing.T) {
+	checkFormat(t, Config{If: true, Ops: []string{"and"}},
+		"testdata/object-keyword-keys-in.jq", "testdata/object-keyword-keys-out.jq")
+}
+
 func TestFuncDef(t *testing.T) {
 	checkFormat(t, Config{}, "testdata/funcdef-in.jq", "testdata/funcdef-out.jq")
 }
