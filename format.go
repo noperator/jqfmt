@@ -87,10 +87,28 @@ func Format(jqStr string, c Config) (string, error) {
 	return breakLines(canonical, c), nil
 }
 
-// frame tracks one open bracket. broken means we've split its contents across
-// lines (a broken array/object), which bumps the indent for what's inside.
+// frame tracks one open group — a bracket, brace, paren, or the implicit root.
+// broken means the group's contents are split across lines, which is what an
+// indent level is: the current indent is just how many open frames are broken.
+// A group breaks either because it's a broken array/object literal or because
+// we broke an operator inside it. container marks the literal kind, whose closer
+// drops onto its own line; an operator break leaves the closer attached.
 type frame struct {
-	broken bool
+	broken    bool
+	container bool
+}
+
+// depth is the current indent, in 4-space units: the number of open frames that
+// have been broken. No line history, no per-frame origin — indent is a pure
+// function of which enclosing groups are currently split across lines.
+func depth(frames []frame) int {
+	n := 0
+	for _, f := range frames {
+		if f.broken {
+			n++
+		}
+	}
+	return n
 }
 
 // breakLines walks the token stream and rebuilds the source with breaks
@@ -107,37 +125,51 @@ func breakLines(src string, c Config) string {
 	}
 
 	var out strings.Builder
-	var frames []frame
-	indent := 0      // current base indent, in 4-space units
-	interp := 0      // string-interpolation depth; we never break inside one
-	breakNext := -1  // if >= 0, the next token starts a new line at this indent
-	prev := tokenEOF // previous token kind, for classifying '['
+	frames := []frame{{}} // root frame, so top-level operators have a group to break
+	interp := 0           // string-interpolation depth; we never break inside one
+	breakNext := -1       // if >= 0, the next token starts a new line at this indent
+	prev := tokenEOF      // previous token kind, for classifying '['
 
 	for i, t := range tokens {
 		// Where does this token go — same line, or a fresh one?
 		line := breakNext
 		breakNext = -1
 
-		// A broken bracket drops its closer onto its own line at the parent
-		// indent (the "]" or "}" lines up under the opener's line).
-		if isClose(t.kind) && top(frames).broken {
-			indent--
-			line = indent
+		// A broken literal drops its closer onto its own line at the parent
+		// indent (the "]" or "}" lines up under the opener). An operator-broken
+		// group is not a container, so its ")" stays attached to the last operand.
+		if isClose(t.kind) && top(frames).container {
+			line = depth(frames) - 1
 		}
 
 		// if/elif/else/end: with If on, each of elif/else/end starts its own
-		// line aligned with the if. Guard on prev != dot so a field named
-		// ".end" isn't mistaken for the keyword.
-		if c.If && interp == 0 && len(frames) == 0 && prev != tokenDot &&
+		// line aligned with the if. len(frames)==1 is the top level (root only);
+		// guard on prev != dot so a field named ".end" isn't mistaken for it.
+		if c.If && interp == 0 && len(frames) == 1 && prev != tokenDot &&
 			t.kind == tokenIdent && isIfCloser(t.text) {
-			line = indent
+			line = depth(frames)
 		}
 
 		// Break the line before a call to a named function (Config.Funcs). The
 		// prev guards skip the program's first token and field access like .map.
 		if interp == 0 && prev != tokenEOF && prev != tokenDot &&
 			t.kind == tokenIdent && slices.Contains(c.Funcs, t.text) {
-			line = indent
+			line = depth(frames)
+		}
+
+		// Word operators (and/or) break *before* the operator, so it leads its
+		// line the way a person writes a boolean chain:
+		//     .a
+		//         and .b
+		// The first break marks the enclosing group broken (bumping the indent);
+		// siblings share it, so the chain stays flat. prev != dot guards a field
+		// literally named ".and". Symbol operators (pipe, comma, ...) trail
+		// instead, and are handled after they're emitted.
+		if interp == 0 && prev != tokenDot &&
+			t.kind == tokenIdent && slices.Contains(wordOperators, t.text) &&
+			slices.Contains(c.Ops, t.text) {
+			frames[len(frames)-1].broken = true
+			line = depth(frames)
 		}
 
 		if line >= 0 {
@@ -174,26 +206,20 @@ func breakLines(src string, c Config) string {
 			frames = append(frames, frame{})
 		case tokenLBracket:
 			broken := c.Arr && !isIndexBracket(prev) && !emptyPair(tokens, i, tokenRBracket)
-			frames = append(frames, frame{broken: broken})
+			frames = append(frames, frame{broken: broken, container: broken})
 			if broken {
-				indent++
-				breakNext = indent
+				breakNext = depth(frames)
 			}
 		case tokenLBrace:
 			broken := c.Obj && !emptyPair(tokens, i, tokenRBrace)
-			frames = append(frames, frame{broken: broken})
+			frames = append(frames, frame{broken: broken, container: broken})
 			if broken {
-				indent++
-				breakNext = indent
+				breakNext = depth(frames)
 			}
 		case tokenRParen, tokenRBracket, tokenRBrace:
 			frames = pop(frames)
 		case tokenOp:
-			breakNext = opBreak(t.text, frames, indent, c)
-		case tokenIdent:
-			if slices.Contains(wordOperators, t.text) && slices.Contains(c.Ops, t.text) {
-				breakNext = indent + spine(frames)
-			}
+			breakNext = opBreak(t.text, frames, c)
 		}
 
 		prev = t.kind
@@ -201,35 +227,34 @@ func breakLines(src string, c Config) string {
 	return out.String()
 }
 
-// opBreak reports the indent for the line after a broken operator, or -1 to
-// keep the next token on the same line. Comma is special: inside a broken
-// array/object it's an element separator (always breaks); otherwise it's the
-// comma operator and breaks only when "comma" is configured.
-func opBreak(op string, frames []frame, indent int, c Config) int {
+// opBreak reports the indent for the line after an operator, or -1 to keep the
+// next token on the same line. Comma is special: inside a broken array/object
+// it's an element separator (always breaks); otherwise it's the comma operator
+// and breaks only when "comma" is configured.
+func opBreak(op string, frames []frame, c Config) int {
 	if op == "," {
-		if top(frames).broken {
-			return indent
+		if top(frames).container {
+			return depth(frames)
 		}
 		if slices.Contains(c.Ops, "comma") {
-			return indent + spine(frames)
+			return breakOp(frames)
 		}
 		return -1
 	}
 	if name := opName(op); name != "" && slices.Contains(c.Ops, name) {
-		return indent + spine(frames)
+		return breakOp(frames)
 	}
 	return -1
 }
 
-// spine adds one indent level for a top-level operator break and none for a
-// nested one. That's the quirk in the fixtures: pipes buried inside a function
-// call's arguments break but stay flush left, while the top-level pipe indents
-// its right-hand side.
-func spine(frames []frame) int {
-	if len(frames) == 0 {
-		return 1
-	}
-	return 0
+// breakOp marks the enclosing group broken and returns the indent for the
+// operator's continuation lines. The first break at a level bumps the indent;
+// every sibling operator at that level then sees the group already broken and
+// shares the same indent — which is why a pipe chain stays flat instead of
+// stair-stepping.
+func breakOp(frames []frame) int {
+	frames[len(frames)-1].broken = true
+	return depth(frames)
 }
 
 // isIndexBracket reports whether a '[' following prev is an index/iterator

@@ -105,6 +105,14 @@ func TestMulti(t *testing.T) {
 		"testdata/multi-1-in.jq", "testdata/multi-1-out.jq")
 }
 
+// TestNestedContinuation breaks on an operator inside a construct that an outer
+// pipe break has already indented. The continuation lines must stay at the
+// enclosing indent, not reset to the left margin.
+func TestNestedContinuation(t *testing.T) {
+	checkFormat(t, Config{Ops: []string{"pipe", "and"}},
+		"testdata/nested-continuation-in.jq", "testdata/nested-continuation-out.jq")
+}
+
 // TestTrailingWhitespace turns everything on at once and checks no line is left
 // with trailing spaces.
 func TestTrailingWhitespace(t *testing.T) {

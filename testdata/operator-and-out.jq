@@ -1,3 +1,3 @@
-this and
-    that and
-    other
+this
+    and that
+    and other
