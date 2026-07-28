@@ -39,15 +39,18 @@ go install -v github.com/noperator/jqfmt/cmd/jqfmt@latest
 𝄢 jqfmt -h
 Usage of jqfmt:
   -ar
-    	arrays
+    	break array literals, one element per line
   -f string
-    	file
-  -o	one line
+    	read jq from this file instead of stdin
+  -fn string
+    	comma-separated function names to break the line before
+  -if
+    	break if/elif/else/end onto their own lines
+  -o	collapse to a single canonical line
   -ob
-    	objects
+    	break object literals, one key per line
   -op string
-    	operators
-  -v	verbose
+    	comma-separated operators to break on (pipe,comma,add,...)
 ```
 
 Let's take this line of jq…
@@ -108,6 +111,19 @@ It'll read easier if we also break on pipes.
     six: map(select((.seven |
         .eight |
         .nine)))
+}
+```
+
+Word operators (`and`/`or`) break _before_ the operator, the way you'd write a boolean chain by hand — while pipes and commas still trail.
+
+```
+𝄢 echo '{name: .n, ok: select(.active and .verified and .paid)}' |
+    jqfmt -ob -op pipe,and
+{
+    name: .n,
+    ok: select(.active
+        and .verified
+        and .paid)
 }
 ```
 
