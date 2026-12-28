@@ -215,6 +215,13 @@ func DoThing(jqStr string, cfg_ JqFmtCfg) (string, error) {
 	}
 
 	fnl := fnlQ.String()
+	// Parsing drops trailing whitespace. Keep the final line ending, if any.
+	switch {
+	case strings.HasSuffix(jqStr, "\r\n"):
+		fnl += "\r\n"
+	case strings.HasSuffix(jqStr, "\n"):
+		fnl += "\n"
+	}
 
 	return fnl, nil
 	// fnlStr, err := indent(fnl, jqStr)
