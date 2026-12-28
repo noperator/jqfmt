@@ -12,6 +12,23 @@ func TestFmt(t *testing.T) {
 	fmt.Print("")
 }
 
+func TestFinalNewline(t *testing.T) {
+	for _, tc := range []struct{ input, want string }{
+		{".foo", ".foo"},
+		{".foo\n", ".foo\n"},
+		{".foo\r\n", ".foo\r\n"},
+		{".foo\n\n", ".foo\n"},
+	} {
+		got, err := DoThing(tc.input, JqFmtCfg{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != tc.want {
+			t.Errorf("formatting %q: got %q, want %q", tc.input, got, tc.want)
+		}
+	}
+}
+
 // func TestComma(t *testing.T) {
 // 	cases := []struct {
 // 		inFile  string
